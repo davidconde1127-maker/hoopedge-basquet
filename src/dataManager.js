@@ -1,0 +1,292 @@
+/**
+ * Manages NBA, WNBA, NCAA (ESPN) and worldwide basketball leagues (TheSportsDB)
+ * with gzip compression for Render Free 512MB tier, live/upcoming fixtures, and bet tracking.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import zlib from 'node:zlib';
+import { buildBasketballLeagueEngine } from './engine.js';
+
+export const LEAGUES = [
+  { code: 'NBA', name: 'NBA (Estados Unidos)', source: 'espn', espn: 'nba', defaultHomePts: 114, defaultAwayPts: 111 },
+  { code: 'EUR', name: 'Euroliga (Europa)', source: 'tsdb', tsdbId: '4547', defaultHomePts: 83, defaultAwayPts: 79 },
+  { code: 'ACB', name: 'Liga ACB (España)', source: 'tsdb', tsdbId: '4408', defaultHomePts: 84, defaultAwayPts: 80 },
+  { code: 'ITA', name: 'Lega Basket Serie A (Italia)', source: 'tsdb', tsdbId: '4423', defaultHomePts: 83, defaultAwayPts: 79 },
+  { code: 'FRA', name: 'LNB Pro A (Francia)', source: 'tsdb', tsdbId: '4424', defaultHomePts: 83, defaultAwayPts: 80 },
+  { code: 'GER', name: 'BBL (Alemania)', source: 'tsdb', tsdbId: '4422', defaultHomePts: 84, defaultAwayPts: 81 },
+  { code: 'TUR', name: 'BSL (Turquía)', source: 'tsdb', tsdbId: '4548', defaultHomePts: 84, defaultAwayPts: 80 },
+  { code: 'GRE', name: 'Basket League (Grecia)', source: 'tsdb', tsdbId: '4549', defaultHomePts: 81, defaultAwayPts: 76 },
+  { code: 'AUS', name: 'NBL (Australia)', source: 'tsdb', tsdbId: '4546', defaultHomePts: 92, defaultAwayPts: 88 },
+  { code: 'BRA', name: 'NBB (Brasil)', source: 'tsdb', tsdbId: '4701', defaultHomePts: 82, defaultAwayPts: 78 },
+  { code: 'ARG', name: 'Liga Nacional (Argentina)', source: 'tsdb', tsdbId: '4702', defaultHomePts: 81, defaultAwayPts: 77 },
+  { code: 'WNBA', name: 'WNBA (Estados Unidos)', source: 'espn', espn: 'wnba', defaultHomePts: 83, defaultAwayPts: 80 },
+  { code: 'NCAA', name: 'NCAA Division I (EE.UU.)', source: 'espn', espn: 'mens-college-basketball', defaultHomePts: 76, defaultAwayPts: 71 },
+];
+
+const DEFAULT_USER_STATE = {
+  bankroll: 1000,
+  kellyFraction: 0.25,
+  bets: [],
+};
+
+function readGzJson(filePath) {
+  if (!fs.existsSync(filePath)) return null;
+  try {
+    return JSON.parse(zlib.gunzipSync(fs.readFileSync(filePath)).toString('utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function writeGzJson(filePath, data) {
+  fs.writeFileSync(filePath, zlib.gzipSync(Buffer.from(JSON.stringify(data), 'utf8')));
+}
+
+export function createDataManager(rootDir) {
+  const dataDir = path.join(rootDir, 'data');
+  const stateFile = path.join(dataDir, 'user_state.json');
+  const engines = new Map();
+  let lastLoadedAt = null;
+
+  function loadLeagueFromDisk(meta) {
+    const filePath = path.join(dataDir, `${meta.code}.json.gz`);
+    const matches = readGzJson(filePath) || [];
+    matches.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    engines.set(meta.code, buildBasketballLeagueEngine(meta, matches));
+  }
+
+  function loadAll() {
+    fs.mkdirSync(dataDir, { recursive: true });
+    for (const meta of LEAGUES) {
+      loadLeagueFromDisk(meta);
+    }
+    lastLoadedAt = new Date().toISOString();
+    return engines;
+  }
+
+  async function downloadEspnLeague(meta) {
+    const now = Date.now();
+    const fmt = (ms) => new Date(ms).toISOString().slice(0, 10).replaceAll('-', '');
+    const seenIds = new Set();
+    const matches = [];
+
+    // Fetch last 25 days day-by-day in batches of 5 (ESPN single-day ?dates=YYYYMMDD is always reliable)
+    const days = [];
+    for (let d = 0; d < 25; d += 1) {
+      days.push(fmt(now - d * 86400000));
+    }
+
+    for (let i = 0; i < days.length; i += 5) {
+      const batch = days.slice(i, i + 5);
+      await Promise.all(
+        batch.map(async (dayStr) => {
+          const url = `https://site.api.espn.com/apis/site/v2/sports/basketball/${meta.espn}/scoreboard?dates=${dayStr}&limit=200`;
+          try {
+            const res = await fetch(url, { signal: AbortSignal.timeout(7000) });
+            if (!res.ok) return;
+            const json = await res.json();
+            for (const ev of json.events || []) {
+              if (ev.id && seenIds.has(ev.id)) continue;
+              const comp = ev.competitions?.[0];
+              const statusType = comp?.status?.type || ev.status?.type;
+              const isDone = Boolean(statusType?.completed) || statusType?.state === 'post';
+              if (!isDone) continue;
+              const comps = comp?.competitors || [];
+              const h = comps.find((c) => c.homeAway === 'home');
+              const a = comps.find((c) => c.homeAway === 'away');
+              if (!h || !a) continue;
+              const homeTeam = h.team?.displayName || h.team?.shortDisplayName;
+              const awayTeam = a.team?.displayName || a.team?.shortDisplayName;
+              const homePts = Number(h.score);
+              const awayPts = Number(a.score);
+              if (!homeTeam || !awayTeam || !Number.isFinite(homePts) || !Number.isFinite(awayPts)) continue;
+              if (ev.id) seenIds.add(ev.id);
+              matches.push({
+                date: (ev.date || '').slice(0, 10),
+                homeTeam,
+                awayTeam,
+                homePts,
+                awayPts,
+              });
+            }
+          } catch {
+            // Skip failed day
+          }
+        })
+      );
+    }
+
+    if (matches.length > 0) {
+      writeGzJson(path.join(dataDir, `${meta.code}.json.gz`), matches);
+      return true;
+    }
+    return false;
+  }
+
+  async function downloadTsdbLeague(meta) {
+    try {
+      const url = `https://www.thesportsdb.com/api/v1/json/3/eventspastleague.php?id=${meta.tsdbId}`;
+      const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
+      if (!res.ok) return false;
+      const json = await res.json();
+      const events = json.events || [];
+      const matches = [];
+      for (const ev of events) {
+        const homePts = Number(ev.intHomeScore);
+        const awayPts = Number(ev.intAwayScore);
+        if (!ev.strHomeTeam || !ev.strAwayTeam || !Number.isFinite(homePts) || !Number.isFinite(awayPts)) continue;
+        matches.push({
+          date: ev.dateEvent || '',
+          homeTeam: ev.strHomeTeam,
+          awayTeam: ev.strAwayTeam,
+          homePts,
+          awayPts,
+        });
+      }
+      if (matches.length > 0) {
+        writeGzJson(path.join(dataDir, `${meta.code}.json.gz`), matches);
+        return true;
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  async function refreshRemoteDatasets() {
+    fs.mkdirSync(dataDir, { recursive: true });
+    let updatedCount = 0;
+
+    // ESPN leagues first (NBA, WNBA, NCAA)
+    for (const meta of LEAGUES.filter((l) => l.source === 'espn')) {
+      if (await downloadEspnLeague(meta)) updatedCount += 1;
+    }
+
+    // TheSportsDB international leagues sequentially to avoid free-tier rate limits
+    for (const meta of LEAGUES.filter((l) => l.source === 'tsdb')) {
+      if (await downloadTsdbLeague(meta)) updatedCount += 1;
+    }
+
+    loadAll();
+    return { updatedCount, lastLoadedAt };
+  }
+
+  async function ensureDatasets() {
+    fs.mkdirSync(dataDir, { recursive: true });
+    const hasAny = fs.readdirSync(dataDir).some((f) => f.endsWith('.json.gz'));
+    if (!hasAny) {
+      console.log('Descargando ligas de básquet NBA y mundiales...');
+      await refreshRemoteDatasets();
+    } else {
+      loadAll();
+    }
+    return engines;
+  }
+
+  function findTeam(leagueCode, rawName) {
+    const eng = engines.get(leagueCode);
+    if (!eng || !rawName) return null;
+    const norm = rawName.toLowerCase().trim();
+    for (const t of eng.teams.values()) {
+      const tLow = t.name.toLowerCase();
+      if (tLow === norm || tLow.includes(norm) || norm.includes(tLow)) return t.name;
+    }
+    return null;
+  }
+
+  async function fetchLiveFixtures() {
+    const out = [];
+    // ESPN live/today for NBA, WNBA, NCAA
+    for (const meta of LEAGUES.filter((l) => l.source === 'espn')) {
+      try {
+        const res = await fetch(
+          `https://site.api.espn.com/apis/site/v2/sports/basketball/${meta.espn}/scoreboard`,
+          { signal: AbortSignal.timeout(5000) }
+        );
+        if (!res.ok) continue;
+        const json = await res.json();
+        for (const ev of (json.events || []).slice(0, 20)) {
+          const comp = ev.competitions?.[0];
+          const comps = comp?.competitors || [];
+          const h = comps.find((c) => c.homeAway === 'home');
+          const a = comps.find((c) => c.homeAway === 'away');
+          if (!h || !a) continue;
+          const rawHome = h.team?.displayName || h.team?.shortDisplayName || '';
+          const rawAway = a.team?.displayName || a.team?.shortDisplayName || '';
+          out.push({
+            leagueCode: meta.code,
+            leagueName: meta.name,
+            date: ev.date,
+            status: ev.status?.type?.shortDetail || 'Programado',
+            rawHome,
+            rawAway,
+            matchedHome: findTeam(meta.code, rawHome),
+            matchedAway: findTeam(meta.code, rawAway),
+          });
+        }
+      } catch {
+        // Ignore timeout
+      }
+    }
+
+    // TheSportsDB upcoming matches for international leagues
+    for (const meta of LEAGUES.filter((l) => l.source === 'tsdb').slice(0, 6)) {
+      try {
+        const res = await fetch(
+          `https://www.thesportsdb.com/api/v1/json/3/eventsnextleague.php?id=${meta.tsdbId}`,
+          { signal: AbortSignal.timeout(5000) }
+        );
+        if (!res.ok) continue;
+        const json = await res.json();
+        for (const ev of (json.events || []).slice(0, 8)) {
+          out.push({
+            leagueCode: meta.code,
+            leagueName: meta.name,
+            date: ev.dateEvent,
+            status: ev.strTime || 'Próximo',
+            rawHome: ev.strHomeTeam,
+            rawAway: ev.strAwayTeam,
+            matchedHome: findTeam(meta.code, ev.strHomeTeam),
+            matchedAway: findTeam(meta.code, ev.strAwayTeam),
+          });
+        }
+      } catch {
+        // Ignore timeout
+      }
+    }
+
+    return out;
+  }
+
+  function readUserState() {
+    if (!fs.existsSync(stateFile)) return structuredClone(DEFAULT_USER_STATE);
+    try {
+      const parsed = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+      return {
+        bankroll: Number(parsed.bankroll) > 0 ? Number(parsed.bankroll) : 1000,
+        kellyFraction: Number(parsed.kellyFraction) > 0 ? Number(parsed.kellyFraction) : 0.25,
+        bets: Array.isArray(parsed.bets) ? parsed.bets : [],
+      };
+    } catch {
+      return structuredClone(DEFAULT_USER_STATE);
+    }
+  }
+
+  function writeUserState(next) {
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(stateFile, JSON.stringify(next, null, 2), 'utf8');
+    return next;
+  }
+
+  return {
+    getEngines: () => engines,
+    getLastLoadedAt: () => lastLoadedAt,
+    loadAll,
+    ensureDatasets,
+    refreshRemoteDatasets,
+    fetchLiveFixtures,
+    readUserState,
+    writeUserState,
+  };
+}
