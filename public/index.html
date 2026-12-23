@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>HoopEdge · Analítica de Básquet (NBA y Mundial · Total de Puntos)</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">HE</div>
+        <div>
+          <h1>HoopEdge <span class="badge-live">NBA + Ligas Mundiales</span></h1>
+          <p class="subtitle">Probabilidades reales de Total de Puntos (Más/Menos), Ganador y Hándicap</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <select id="leagueSelect" aria-label="Liga para radar y tabla"></select>
+        <button type="button" class="btn btn-secondary" id="refreshDataBtn">↻ Actualizar Datos</button>
+      </div>
+    </header>
+
+    <section class="kpi-strip">
+      <div class="kpi-card">
+        <span class="kpi-label">Capital Efectivo</span>
+        <strong class="kpi-value" id="kpiBankroll">$1,000.00</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Acierto Puntos (≥65%)</span>
+        <strong class="kpi-value accent" id="kpiHighTotal">—</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Acierto Ganador</span>
+        <strong class="kpi-value accent" id="kpiWinnerAcc">—</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Rentabilidad (ROI)</span>
+        <strong class="kpi-value" id="kpiRoi">0.0%</strong>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Base Mundial</span>
+        <strong class="kpi-value" id="kpiDataset">—</strong>
+      </div>
+    </section>
+
+    <nav class="tabs" role="tablist">
+      <button type="button" class="tab-btn active" data-tab="analyzer">1. Analizador de Puntos y Ganador</button>
+      <button type="button" class="tab-btn" data-tab="radar">2. Partidos de Hoy y Radar</button>
+      <button type="button" class="tab-btn" data-tab="backtest">3. Validación y Equipos</button>
+      <button type="button" class="tab-btn" data-tab="history">4. Historial y Capital</button>
+    </nav>
+
+    <main>
+      <!-- TAB 1: ANALYZER -->
+      <section class="tab-panel active" id="tab-analyzer">
+        <div class="card">
+          <div class="team-select-grid">
+            <div class="field">
+              <label for="searchHome">Equipo Local (NBA o cualquier liga mundial)</label>
+              <div class="autocomplete-wrap">
+                <input type="text" id="searchHome" placeholder="Ej. Celtics, Lakers, Real Madrid..." autocomplete="off" />
+                <div class="autocomplete-list hidden" id="listHome"></div>
+              </div>
+              <div class="selected-pill" id="pillHome">Cargando...</div>
+            </div>
+
+            <div class="vs-wrap">
+              <div class="vs-badge">VS</div>
+              <div class="field" style="width:100%;">
+                <label for="totalLine">Línea Puntos (Opcional)</label>
+                <input type="number" id="totalLine" step="0.5" placeholder="Ej. 224.5" />
+              </div>
+              <button type="button" class="btn btn-primary full-width" id="analyzeBtn">Calcular Puntos</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="swapBtn">⇄ Invertir</button>
+            </div>
+
+            <div class="field">
+              <label for="searchAway">Equipo Visitante (NBA o cualquier liga mundial)</label>
+              <div class="autocomplete-wrap">
+                <input type="text" id="searchAway" placeholder="Ej. Warriors, Nuggets, Barcelona..." autocomplete="off" />
+                <div class="autocomplete-list hidden" id="listAway"></div>
+              </div>
+              <div class="selected-pill" id="pillAway">Cargando...</div>
+            </div>
+          </div>
+
+          <details class="odds-details">
+            <summary>Ingresar cuotas de tu casa de apuestas (opcional, para calcular Valor y Monto)</summary>
+            <div class="odds-grid">
+              <div class="field"><label for="oddsOver">Cuota Más de Puntos</label><input type="number" id="oddsOver" step="0.01" min="1.01" placeholder="Ej. 1.90" /></div>
+              <div class="field"><label for="oddsUnder">Cuota Menos de Puntos</label><input type="number" id="oddsUnder" step="0.01" min="1.01" placeholder="Ej. 1.90" /></div>
+              <div class="field"><label for="oddsHome">Cuota Ganador Local</label><input type="number" id="oddsHome" step="0.01" min="1.01" placeholder="Ej. 1.55" /></div>
+              <div class="field"><label for="oddsAway">Cuota Ganador Visita</label><input type="number" id="oddsAway" step="0.01" min="1.01" placeholder="Ej. 2.50" /></div>
+            </div>
+          </details>
+        </div>
+
+        <div id="analysisOutput"></div>
+      </section>
+
+      <!-- TAB 2: LIVE & RADAR -->
+      <section class="tab-panel" id="tab-radar">
+        <div class="two-col-header">
+          <div>
+            <h2>Partidos de Hoy / Próximos (NBA y Ligas Mundiales)</h2>
+            <p class="muted">Consulta los encuentros reales del calendario para analizarlos al instante.</p>
+          </div>
+          <button type="button" class="btn btn-secondary" id="loadLiveBtn">Consultar Partidos de Hoy</button>
+        </div>
+        <div id="liveContainer" class="cards-stack">
+          <div class="empty-state">Toca <strong>Consultar Partidos de Hoy</strong> para cargar la jornada de NBA, WNBA, NCAA y ligas mundiales.</div>
+        </div>
+
+        <div class="section-divider"></div>
+
+        <div class="two-col-header">
+          <div>
+            <h2>Radar de Puntos y Ganador (Liga Seleccionada)</h2>
+            <p class="muted">Cruce automático para detectar totales esperados y líneas seguras de alta probabilidad.</p>
+          </div>
+        </div>
+        <div id="radarContainer" class="cards-grid"></div>
+      </section>
+
+      <!-- TAB 3: BACKTEST & TEAMS -->
+      <section class="tab-panel" id="tab-backtest">
+        <div class="card" id="backtestCard"></div>
+        <div class="card">
+          <h2>Promedios de Puntos por Equipo</h2>
+          <div class="table-wrap">
+            <table class="data-table" id="teamsTable">
+              <thead>
+                <tr>
+                  <th>Equipo</th>
+                  <th>PJ</th>
+                  <th>G-P</th>
+                  <th>Pts Anotados</th>
+                  <th>Pts Permitidos</th>
+                  <th>Total Promedio</th>
+                  <th>Acción</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: HISTORY -->
+      <section class="tab-panel" id="tab-history">
+        <div class="card">
+          <h2>Configuración de Capital y Riesgo</h2>
+          <div class="settings-row">
+            <div class="field">
+              <label for="inputBankroll">Capital Base ($)</label>
+              <input type="number" id="inputBankroll" min="10" step="10" value="1000" />
+            </div>
+            <div class="field">
+              <label for="inputKelly">Gestión de Monto (Kelly)</label>
+              <select id="inputKelly">
+                <option value="0.25">Conservador (0.25x Kelly)</option>
+                <option value="0.5">Equilibrado (0.50x Kelly)</option>
+                <option value="1">Agresivo (1.00x Kelly · máx 5%)</option>
+              </select>
+            </div>
+            <div class="field align-end">
+              <button type="button" class="btn btn-primary" id="saveSettingsBtn">Guardar</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Historial de Apuestas</h2>
+          <p class="muted" id="betSummaryText"></p>
+          <div class="table-wrap">
+            <table class="data-table" id="betsTable">
+              <thead>
+                <tr>
+                  <th>Fecha</th>
+                  <th>Partido</th>
+                  <th>Mercado / Selección</th>
+                  <th>Prob.</th>
+                  <th>Cuota</th>
+                  <th>Monto</th>
+                  <th>Estado</th>
+                  <th>Liquidar</th>
+                </tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
