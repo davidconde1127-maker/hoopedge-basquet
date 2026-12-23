@@ -23,7 +23,14 @@ export const LEAGUES = [
   { code: 'ARG', name: 'Liga Nacional (Argentina)', source: 'tsdb', tsdbId: '4820', defaultHomePts: 81, defaultAwayPts: 77 },
   { code: 'WNBA', name: 'WNBA (Estados Unidos)', source: 'espn', espn: 'wnba', defaultHomePts: 83, defaultAwayPts: 80 },
   { code: 'NCAA', name: 'NCAA Division I (EE.UU.)', source: 'espn', espn: 'mens-college-basketball', defaultHomePts: 76, defaultAwayPts: 71 },
+  { code: 'NCAAW', name: 'NCAA Femenina (EE.UU.)', source: 'espn', espn: 'womens-college-basketball', defaultHomePts: 70, defaultAwayPts: 64 },
+  { code: 'GLEAGUE', name: 'NBA G League (EE.UU.)', source: 'espn', espn: 'nba-g-league', defaultHomePts: 112, defaultAwayPts: 109 },
 ];
+
+const FETCH_HEADERS = {
+  'User-Agent': 'Mozilla/5.0 (compatible; HoopEdgeAnalytics/1.0)',
+  Accept: 'application/json',
+};
 
 const DEFAULT_USER_STATE = {
   bankroll: 1000,
@@ -128,7 +135,7 @@ export function createDataManager(rootDir) {
   async function downloadTsdbLeague(meta) {
     try {
       const url = `https://www.thesportsdb.com/api/v1/json/3/eventspastleague.php?id=${meta.tsdbId}`;
-      const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
+      const res = await fetch(url, { headers: FETCH_HEADERS, signal: AbortSignal.timeout(9000) });
       if (!res.ok) return false;
       const json = await res.json();
       const events = json.events || [];
@@ -156,23 +163,39 @@ export function createDataManager(rootDir) {
   }
 
   async function downloadEuroleagueFeed(meta) {
-    const curYear = new Date().getFullYear();
-    const seasons = [`${meta.comp}${curYear}`, `${meta.comp}${curYear - 1}`];
-    for (const seasonCode of seasons) {
-      try {
-        const url = `https://feeds.incrowdsports.com/provider/euroleague-feeds/v2/competitions/${meta.comp}/seasons/${seasonCode}/games?limit=400`;
-        const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
+    try {
+      const sRes = await fetch(
+        `https://feeds.incrowdsports.com/provider/euroleague-feeds/v2/competitions/${meta.comp}/seasons`,
+        { headers: FETCH_HEADERS, signal: AbortSignal.timeout(8000) }
+      );
+      const seasonsToTry = [];
+      if (sRes.ok) {
+        const sJson = await sRes.json();
+        const list = (sJson.data || []).slice(0, 3);
+        for (const s of list) {
+          if (s.code || s.seasonCode) seasonsToTry.push(s.code || s.seasonCode);
+        }
+      }
+      if (!seasonsToTry.length) {
+        const y = new Date().getFullYear();
+        seasonsToTry.push(`${meta.comp}${y}`, `${meta.comp}${y - 1}`);
+      }
+
+      for (const seasonCode of seasonsToTry) {
+        const url = `https://feeds.incrowdsports.com/provider/euroleague-feeds/v2/competitions/${meta.comp}/seasons/${seasonCode}/games`;
+        const res = await fetch(url, { headers: FETCH_HEADERS, signal: AbortSignal.timeout(9000) });
         if (!res.ok) continue;
         const json = await res.json();
         const items = json.data || json.games || [];
         const matches = [];
         for (const g of items) {
-          if (!g.played) continue;
-          const hName = g.local?.club?.name || g.home?.name;
-          const aName = g.road?.club?.name || g.away?.name;
+          const isPlayed = g.played === true || g.status === 'result';
+          if (!isPlayed) continue;
+          const hName = g.local?.club?.name || g.home?.name || g.local?.club?.abbreviatedName;
+          const aName = g.road?.club?.name || g.away?.name || g.road?.club?.abbreviatedName;
           const hp = Number(g.local?.score ?? g.home?.score);
           const ap = Number(g.road?.score ?? g.away?.score);
-          if (!hName || !aName || !Number.isFinite(hp) || !Number.isFinite(ap)) continue;
+          if (!hName || !aName || !Number.isFinite(hp) || !Number.isFinite(ap) || (hp === 0 && ap === 0)) continue;
           matches.push({
             date: (g.date || '').slice(0, 10),
             homeTeam: hName,
@@ -185,9 +208,9 @@ export function createDataManager(rootDir) {
           writeGzJson(path.join(dataDir, `${meta.code}.json.gz`), matches);
           return true;
         }
-      } catch {
-        // Fallback to TheSportsDB if needed
       }
+    } catch {
+      // Fallback to TheSportsDB if needed
     }
     return meta.tsdbId ? downloadTsdbLeague(meta) : false;
   }
