@@ -10,16 +10,17 @@ import { buildBasketballLeagueEngine } from './engine.js';
 
 export const LEAGUES = [
   { code: 'NBA', name: 'NBA (Estados Unidos)', source: 'espn', espn: 'nba', defaultHomePts: 114, defaultAwayPts: 111 },
-  { code: 'EUR', name: 'Euroliga (Europa)', source: 'tsdb', tsdbId: '4547', defaultHomePts: 83, defaultAwayPts: 79 },
-  { code: 'ACB', name: 'Liga ACB (España)', source: 'tsdb', tsdbId: '4408', defaultHomePts: 84, defaultAwayPts: 80 },
-  { code: 'ITA', name: 'Lega Basket Serie A (Italia)', source: 'tsdb', tsdbId: '4423', defaultHomePts: 83, defaultAwayPts: 79 },
-  { code: 'FRA', name: 'LNB Pro A (Francia)', source: 'tsdb', tsdbId: '4424', defaultHomePts: 83, defaultAwayPts: 80 },
-  { code: 'GER', name: 'BBL (Alemania)', source: 'tsdb', tsdbId: '4422', defaultHomePts: 84, defaultAwayPts: 81 },
-  { code: 'TUR', name: 'BSL (Turquía)', source: 'tsdb', tsdbId: '4548', defaultHomePts: 84, defaultAwayPts: 80 },
-  { code: 'GRE', name: 'Basket League (Grecia)', source: 'tsdb', tsdbId: '4549', defaultHomePts: 81, defaultAwayPts: 76 },
-  { code: 'AUS', name: 'NBL (Australia)', source: 'tsdb', tsdbId: '4546', defaultHomePts: 92, defaultAwayPts: 88 },
-  { code: 'BRA', name: 'NBB (Brasil)', source: 'tsdb', tsdbId: '4701', defaultHomePts: 82, defaultAwayPts: 78 },
-  { code: 'ARG', name: 'Liga Nacional (Argentina)', source: 'tsdb', tsdbId: '4702', defaultHomePts: 81, defaultAwayPts: 77 },
+  { code: 'EUR', name: 'Euroliga (Europa)', source: 'euroleague', comp: 'E', tsdbId: '4546', defaultHomePts: 83, defaultAwayPts: 79 },
+  { code: 'EUC', name: 'EuroCup (Europa)', source: 'euroleague', comp: 'U', defaultHomePts: 83, defaultAwayPts: 79 },
+  { code: 'ACB', name: 'Liga ACB (España)', source: 'tsdb', tsdbId: '4333', defaultHomePts: 84, defaultAwayPts: 80 },
+  { code: 'ITA', name: 'Lega Basket Serie A (Italia)', source: 'tsdb', tsdbId: '4433', defaultHomePts: 83, defaultAwayPts: 79 },
+  { code: 'FRA', name: 'LNB Pro A (Francia)', source: 'tsdb', tsdbId: '4423', defaultHomePts: 83, defaultAwayPts: 80 },
+  { code: 'GER', name: 'BBL (Alemania)', source: 'tsdb', tsdbId: '4441', defaultHomePts: 84, defaultAwayPts: 81 },
+  { code: 'TUR', name: 'BSL (Turquía)', source: 'tsdb', tsdbId: '4475', defaultHomePts: 84, defaultAwayPts: 80 },
+  { code: 'AUS', name: 'NBL (Australia)', source: 'tsdb', tsdbId: '4434', defaultHomePts: 92, defaultAwayPts: 88 },
+  { code: 'GRE', name: 'Basket League (Grecia)', source: 'tsdb', tsdbId: '4435', defaultHomePts: 81, defaultAwayPts: 76 },
+  { code: 'BRA', name: 'NBB (Brasil)', source: 'tsdb', tsdbId: '4549', defaultHomePts: 82, defaultAwayPts: 78 },
+  { code: 'ARG', name: 'Liga Nacional (Argentina)', source: 'tsdb', tsdbId: '4820', defaultHomePts: 81, defaultAwayPts: 77 },
   { code: 'WNBA', name: 'WNBA (Estados Unidos)', source: 'espn', espn: 'wnba', defaultHomePts: 83, defaultAwayPts: 80 },
   { code: 'NCAA', name: 'NCAA Division I (EE.UU.)', source: 'espn', espn: 'mens-college-basketball', defaultHomePts: 76, defaultAwayPts: 71 },
 ];
@@ -154,6 +155,43 @@ export function createDataManager(rootDir) {
     }
   }
 
+  async function downloadEuroleagueFeed(meta) {
+    const curYear = new Date().getFullYear();
+    const seasons = [`${meta.comp}${curYear}`, `${meta.comp}${curYear - 1}`];
+    for (const seasonCode of seasons) {
+      try {
+        const url = `https://feeds.incrowdsports.com/provider/euroleague-feeds/v2/competitions/${meta.comp}/seasons/${seasonCode}/games?limit=400`;
+        const res = await fetch(url, { signal: AbortSignal.timeout(9000) });
+        if (!res.ok) continue;
+        const json = await res.json();
+        const items = json.data || json.games || [];
+        const matches = [];
+        for (const g of items) {
+          if (!g.played) continue;
+          const hName = g.local?.club?.name || g.home?.name;
+          const aName = g.road?.club?.name || g.away?.name;
+          const hp = Number(g.local?.score ?? g.home?.score);
+          const ap = Number(g.road?.score ?? g.away?.score);
+          if (!hName || !aName || !Number.isFinite(hp) || !Number.isFinite(ap)) continue;
+          matches.push({
+            date: (g.date || '').slice(0, 10),
+            homeTeam: hName,
+            awayTeam: aName,
+            homePts: hp,
+            awayPts: ap,
+          });
+        }
+        if (matches.length > 0) {
+          writeGzJson(path.join(dataDir, `${meta.code}.json.gz`), matches);
+          return true;
+        }
+      } catch {
+        // Fallback to TheSportsDB if needed
+      }
+    }
+    return meta.tsdbId ? downloadTsdbLeague(meta) : false;
+  }
+
   async function refreshRemoteDatasets() {
     fs.mkdirSync(dataDir, { recursive: true });
     let updatedCount = 0;
@@ -163,9 +201,15 @@ export function createDataManager(rootDir) {
       if (await downloadEspnLeague(meta)) updatedCount += 1;
     }
 
-    // TheSportsDB international leagues sequentially to avoid free-tier rate limits
+    // Official Euroleague / EuroCup feeds
+    for (const meta of LEAGUES.filter((l) => l.source === 'euroleague')) {
+      if (await downloadEuroleagueFeed(meta)) updatedCount += 1;
+    }
+
+    // TheSportsDB international leagues sequentially with small pause to avoid 429
     for (const meta of LEAGUES.filter((l) => l.source === 'tsdb')) {
       if (await downloadTsdbLeague(meta)) updatedCount += 1;
+      await new Promise((r) => setTimeout(r, 350));
     }
 
     loadAll();
