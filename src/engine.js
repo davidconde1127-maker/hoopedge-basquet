@@ -31,6 +31,72 @@ export function normalCdf(z) {
   return z >= 0 ? 1 - p : p;
 }
 
+function poissonCdf(maxK, lambda) {
+  if (lambda <= 0) return 1;
+  let sum = 0;
+  let term = Math.exp(-lambda);
+  for (let k = 0; k <= maxK; k += 1) {
+    sum += term;
+    term *= lambda / (k + 1);
+  }
+  return clamp(sum, 0, 1);
+}
+
+/**
+ * Estimates match 3-pointers (team + total ladder) and per-player points & 3PT probabilities
+ * from recent real boxscores.
+ */
+export function predictThreePointersAndPlayers(homeBox, awayBox) {
+  const homeAvg3 = homeBox?.teamAvg3PM ?? 12.2;
+  const awayAvg3 = awayBox?.teamAvg3PM ?? 11.8;
+  const expTotal3 = Number((homeAvg3 + awayAvg3).toFixed(1));
+
+  const center3 = Math.floor(expTotal3) + 0.5;
+  const triplesLadder = [-4, -2, 0, 2, 4].map((off) => {
+    const line = Math.max(8.5, center3 + off);
+    const pOver = clamp(1 - poissonCdf(Math.floor(line), expTotal3), 0.02, 0.98);
+    const pUnder = 1 - pOver;
+    const bestSide = pOver >= pUnder ? 'Más de' : 'Menos de';
+    const bestProb = Math.max(pOver, pUnder);
+    return { line, pOver, pUnder, bestSide, bestProb, isHighProb: bestProb >= 0.68 };
+  });
+
+  function buildPlayerProps(players = []) {
+    return players.slice(0, 8).map((p) => {
+      const avgPts = Number(p.avgPts.toFixed(1));
+      const avg3 = Number(p.avg3PM.toFixed(1));
+      const ptsStd = clamp(avgPts * 0.28, 3.5, 9.5);
+      // Safe points line (roughly 3-4 pts below average for ~68-75% hit rate)
+      const safePtsLine = Math.max(4.5, Math.floor(avgPts - ptsStd * 0.55) + 0.5);
+      const pOverSafePts = clamp(1 - normalCdf((safePtsLine - avgPts) / ptsStd), 0.05, 0.95);
+
+      const safe3Line = avg3 >= 2.2 ? 1.5 : 0.5;
+      const pOverSafe3 = clamp(1 - poissonCdf(Math.floor(safe3Line), Math.max(0.2, avg3)), 0.05, 0.95);
+
+      return {
+        name: p.name,
+        games: p.games,
+        avgPts,
+        avg3PM: avg3,
+        safePtsLine,
+        pOverSafePts,
+        safe3Line,
+        pOverSafe3,
+      };
+    });
+  }
+
+  return {
+    hasRealBoxscore: Boolean(homeBox?.players?.length || awayBox?.players?.length),
+    homeAvg3PM: Number(homeAvg3.toFixed(1)),
+    awayAvg3PM: Number(awayAvg3.toFixed(1)),
+    expTotal3PM: expTotal3,
+    triplesLadder,
+    homePlayers: buildPlayerProps(homeBox?.players),
+    awayPlayers: buildPlayerProps(awayBox?.players),
+  };
+}
+
 function createTeam(name, leagueCode) {
   return {
     name,

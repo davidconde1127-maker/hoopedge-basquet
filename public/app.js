@@ -107,25 +107,60 @@ function renderRecent(list) {
     .join('');
 }
 
+function renderPlayerPropsRows(players) {
+  if (!players || !players.length) {
+    return '<div class="muted">Sin estadísticas individuales disponibles para esta liga.</div>';
+  }
+  return players
+    .map(
+      (p) => `<div class="stat-row">
+        <div>
+          <strong>${p.name}</strong>
+          <div class="muted">Prom: ${p.avgPts} pts · ${p.avg3PM} triples</div>
+        </div>
+        <div style="text-align:right;">
+          <span class="prob-pill ${p.pOverSafePts >= 0.68 ? 'high' : ''}">+${p.safePtsLine} pts (${fmtPct(p.pOverSafePts)})</span>
+          <div class="muted" style="margin-top:3px;">+${p.safe3Line} triples (${fmtPct(p.pOverSafe3)})</div>
+        </div>
+      </div>`
+    )
+    .join('');
+}
+
 function renderAnalysis(data) {
   state.lastAnalysis = data;
-  const { homeTeam, awayTeam, prediction, betting } = data;
+  const { homeTeam, awayTeam, prediction, playerProps, betting } = data;
   const rec = betting.recommendation;
   const pH = (prediction.winner.home * 100).toFixed(1);
   const pA = (prediction.winner.away * 100).toFixed(1);
+  const favName = prediction.winner.home >= prediction.winner.away ? homeTeam.name : awayTeam.name;
+  const favProb = Math.max(prediction.winner.home, prediction.winner.away);
+
+  const safeOver = [...prediction.totals.ladder]
+    .filter((l) => l.pOver >= 0.68)
+    .sort((a, b) => b.line - a.line)[0] || prediction.totals.ladder[1];
+  const safeUnder = [...prediction.totals.ladder]
+    .filter((l) => l.pUnder >= 0.68)
+    .sort((a, b) => a.line - b.line)[0] || prediction.totals.ladder[5];
 
   document.getElementById('analysisOutput').innerHTML = `
     <div class="card">
       <div class="verdict-box">
-        <div style="max-width:640px;">
-          <span class="badge-tag">${rec.label}</span>
-          <div style="font-size:1.05rem;font-weight:700;">${rec.pick} <small class="muted">(${rec.market})</small></div>
-          <p class="muted" style="margin-top:4px;color:var(--text);">${rec.summary}</p>
+        <div style="max-width:650px;">
+          <span class="badge-tag">Pronóstico Automático Completo</span>
+          <div style="font-size:1.08rem;font-weight:700;">
+            Ganador: <span class="text-pos">${favName} (${fmtPct(favProb)})</span> · Total Esperado: <span style="color:#fdba74;">${prediction.expTotal} pts</span>
+          </div>
+          <p class="muted" style="margin-top:6px;color:var(--text);">
+            <strong>Opción Más de:</strong> Más de ${safeOver.line} pts (${fmtPct(safeOver.pOver)}) &nbsp;|&nbsp;
+            <strong>Opción Menos de:</strong> Menos de ${safeUnder.line} pts (${fmtPct(safeUnder.pUnder)})
+          </p>
         </div>
         <div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap;">
-          <div><div class="muted">Total Esperado</div><strong style="font-size:1.25rem;color:#fdba74;">${prediction.expTotal} pts</strong></div>
+          <div><div class="muted">${homeTeam.name}</div><strong style="font-size:1.15rem;">${prediction.expHome} pts</strong></div>
+          <div><div class="muted">${awayTeam.name}</div><strong style="font-size:1.15rem;">${prediction.expAway} pts</strong></div>
           <div><div class="muted">Confianza</div><strong style="font-size:1.15rem;">${prediction.confidence}/100</strong></div>
-          <div><div class="muted">Monto Sugerido</div><strong style="font-size:1.15rem;">${rec.stakeAmount > 0 ? `${fmtMoney(rec.stakeAmount)} (${rec.stakePct}%)` : 'Cuota opcional'}</strong></div>
+          ${rec.stakeAmount > 0 ? `<div><div class="muted">Monto</div><strong style="font-size:1.15rem;">${fmtMoney(rec.stakeAmount)}</strong></div>` : ''}
           <button type="button" class="btn btn-primary btn-sm" id="btnSaveBet">Registrar Apuesta</button>
         </div>
       </div>
@@ -133,7 +168,24 @@ function renderAnalysis(data) {
 
     <div class="markets-grid">
       <div class="card">
-        <h3>Escalera de Total de Puntos (Más / Menos)</h3>
+        <h3>Probabilidad de Ganador y Hándicap</h3>
+        <div style="display:flex;justify-content:space-between;font-weight:700;">
+          <span class="text-pos">${homeTeam.name} ${pH}%</span>
+          <span style="color:var(--info);">${awayTeam.name} ${pA}%</span>
+        </div>
+        <div class="bar-win">
+          <div class="bar-h" style="width:${pH}%"></div>
+          <div class="bar-a" style="width:${pA}%"></div>
+        </div>
+        <div class="stat-row"><span>Diferencia esperada (Hándicap)</span><span><strong>${prediction.expMargin >= 0 ? `+${prediction.expMargin}` : prediction.expMargin} pts</strong> para ${homeTeam.name}</span></div>
+        <div class="stat-row"><span>Más de ${prediction.totals.line} puntos (línea central)</span><span class="prob-pill">${fmtPct(prediction.totals.pOver)}</span></div>
+        <div class="stat-row"><span>Menos de ${prediction.totals.line} puntos (línea central)</span><span class="prob-pill">${fmtPct(prediction.totals.pUnder)}</span></div>
+        <div class="stat-row"><span>Promedio Total ${homeTeam.name}</span><span><strong>${homeTeam.avgMatchTotal} pts/partido</strong></span></div>
+        <div class="stat-row"><span>Promedio Total ${awayTeam.name}</span><span><strong>${awayTeam.avgMatchTotal} pts/partido</strong></span></div>
+      </div>
+
+      <div class="card">
+        <h3>Escalera Automática de Total de Puntos (Más / Menos)</h3>
         <div class="muted" style="margin-bottom:8px;">Proyección: <strong>${homeTeam.name} ${prediction.expHome}</strong> vs <strong>${awayTeam.name} ${prediction.expAway}</strong> (Total: <strong>${prediction.expTotal}</strong>)</div>
         ${prediction.totals.ladder
           .map(
@@ -144,22 +196,30 @@ function renderAnalysis(data) {
           )
           .join('')}
       </div>
+    </div>
 
+    <div class="markets-grid" style="margin-top:14px;">
       <div class="card">
-        <h3>Ganador, Hándicap y Línea Elegida (${prediction.totals.line})</h3>
-        <div style="display:flex;justify-content:space-between;font-weight:700;">
-          <span class="text-pos">${homeTeam.name} ${pH}%</span>
-          <span style="color:var(--info);">${awayTeam.name} ${pA}%</span>
+        <h3>Probabilidad de Triples del Partido</h3>
+        <div class="muted" style="margin-bottom:8px;">
+          Triples esperados: <strong>${homeTeam.name} ${playerProps?.homeAvg3PM ?? '—'}</strong> vs <strong>${awayTeam.name} ${playerProps?.awayAvg3PM ?? '—'}</strong> (Total: <strong>${playerProps?.expTotal3PM ?? '—'}</strong>)
         </div>
-        <div class="bar-win">
-          <div class="bar-h" style="width:${pH}%"></div>
-          <div class="bar-a" style="width:${pA}%"></div>
-        </div>
-        <div class="stat-row"><span>Más de ${prediction.totals.line} puntos</span><span class="prob-pill ${prediction.totals.pOver >= 0.65 ? 'high' : ''}">${fmtPct(prediction.totals.pOver)}</span></div>
-        <div class="stat-row"><span>Menos de ${prediction.totals.line} puntos</span><span class="prob-pill ${prediction.totals.pUnder >= 0.65 ? 'high' : ''}">${fmtPct(prediction.totals.pUnder)}</span></div>
-        <div class="stat-row"><span>Diferencia esperada</span><span><strong>${prediction.expMargin >= 0 ? `+${prediction.expMargin}` : prediction.expMargin} pts</strong> para ${homeTeam.name}</span></div>
-        <div class="stat-row"><span>Promedio Total ${homeTeam.name}</span><span><strong>${homeTeam.avgMatchTotal} pts/partido</strong></span></div>
-        <div class="stat-row"><span>Promedio Total ${awayTeam.name}</span><span><strong>${awayTeam.avgMatchTotal} pts/partido</strong></span></div>
+        ${(playerProps?.triplesLadder || [])
+          .map(
+            (t) => `<div class="stat-row">
+              <span>${t.bestSide} <strong>${t.line} triples</strong></span>
+              <span class="prob-pill ${t.isHighProb ? 'high' : ''}">${fmtPct(t.bestProb)}</span>
+            </div>`
+          )
+          .join('')}
+      </div>
+      <div class="card">
+        <h3>Puntos y Triples · ${homeTeam.name}</h3>
+        ${renderPlayerPropsRows(playerProps?.homePlayers)}
+      </div>
+      <div class="card">
+        <h3>Puntos y Triples · ${awayTeam.name}</h3>
+        ${renderPlayerPropsRows(playerProps?.awayPlayers)}
       </div>
     </div>
 

@@ -69,11 +69,7 @@
 
             <div class="vs-wrap">
               <div class="vs-badge">VS</div>
-              <div class="field" style="width:100%;">
-                <label for="totalLine">Línea Puntos (Opcional)</label>
-                <input type="number" id="totalLine" step="0.5" placeholder="Ej. 224.5" />
-              </div>
-              <button type="button" class="btn btn-primary full-width" id="analyzeBtn">Calcular Puntos</button>
+              <button type="button" class="btn btn-primary full-width" id="analyzeBtn">Analizar Partido</button>
               <button type="button" class="btn btn-ghost btn-sm" id="swapBtn">⇄ Invertir</button>
             </div>
 
@@ -88,8 +84,9 @@
           </div>
 
           <details class="odds-details">
-            <summary>Ingresar cuotas de tu casa de apuestas (opcional, para calcular Valor y Monto)</summary>
+            <summary>Opciones avanzadas: probar una línea manual o cuotas de tu casa de apuestas</summary>
             <div class="odds-grid">
+              <div class="field"><label for="totalLine">Línea Puntos Manual</label><input type="number" id="totalLine" step="0.5" placeholder="Automático" /></div>
               <div class="field"><label for="oddsOver">Cuota Más de Puntos</label><input type="number" id="oddsOver" step="0.01" min="1.01" placeholder="Ej. 1.90" /></div>
               <div class="field"><label for="oddsUnder">Cuota Menos de Puntos</label><input type="number" id="oddsUnder" step="0.01" min="1.01" placeholder="Ej. 1.90" /></div>
               <div class="field"><label for="oddsHome">Cuota Ganador Local</label><input type="number" id="oddsHome" step="0.01" min="1.01" placeholder="Ej. 1.55" /></div>

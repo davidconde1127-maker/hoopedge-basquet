@@ -6,6 +6,7 @@ import { createDataManager, LEAGUES } from './src/dataManager.js';
 import {
   evaluateBasketballMarkets,
   predictBasketballMatch,
+  predictThreePointersAndPlayers,
   serializeTeamSummary,
 } from './src/engine.js';
 
@@ -200,12 +201,19 @@ export function createAppServer() {
           kellyFraction: body.kellyFraction || state.kellyFraction,
         });
 
+        const [homeBox, awayBox] = await Promise.all([
+          dataManager.fetchTeamRecentBoxscoreStats(hEng.meta.code, home.name),
+          dataManager.fetchTeamRecentBoxscoreStats(aEng.meta.code, away.name),
+        ]);
+        const playerProps = predictThreePointersAndPlayers(homeBox, awayBox);
+
         return sendJson(res, 200, {
           leagueCode: hEng.meta.code,
           leagueName: hEng.meta.name,
           homeTeam: serializeTeamSummary(home),
           awayTeam: serializeTeamSummary(away),
           prediction,
+          playerProps,
           betting,
         });
       }

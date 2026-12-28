@@ -61,7 +61,18 @@ export function createDataManager(rootDir) {
     const filePath = path.join(dataDir, `${meta.code}.json.gz`);
     const matches = readGzJson(filePath) || [];
     matches.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
-    engines.set(meta.code, buildBasketballLeagueEngine(meta, matches));
+    const eng = buildBasketballLeagueEngine(meta, matches);
+    // Track recent ESPN event IDs per team for on-demand player & 3PT boxscores
+    const teamEventIds = new Map();
+    for (const m of matches) {
+      if (!m.id) continue;
+      if (!teamEventIds.has(m.homeTeam)) teamEventIds.set(m.homeTeam, []);
+      if (!teamEventIds.has(m.awayTeam)) teamEventIds.set(m.awayTeam, []);
+      teamEventIds.get(m.homeTeam).push(m.id);
+      teamEventIds.get(m.awayTeam).push(m.id);
+    }
+    eng.teamEventIds = teamEventIds;
+    engines.set(meta.code, eng);
   }
 
   function loadAll() {
@@ -111,6 +122,7 @@ export function createDataManager(rootDir) {
               if (!homeTeam || !awayTeam || !Number.isFinite(homePts) || !Number.isFinite(awayPts)) continue;
               if (ev.id) seenIds.add(ev.id);
               matches.push({
+                id: ev.id || null,
                 date: (ev.date || '').slice(0, 10),
                 homeTeam,
                 awayTeam,
@@ -346,6 +358,88 @@ export function createDataManager(rootDir) {
     return next;
   }
 
+  const boxscoreCache = new Map(); // key: `${leagueCode}|${teamName}` -> { ts, data }
+
+  async function fetchTeamRecentBoxscoreStats(leagueCode, teamName) {
+    const cacheKey = `${leagueCode}|${teamName}`;
+    const cached = boxscoreCache.get(cacheKey);
+    if (cached && Date.now() - cached.ts < 6 * 3600 * 1000) {
+      return cached.data;
+    }
+
+    const meta = LEAGUES.find((l) => l.code === leagueCode);
+    const eng = engines.get(leagueCode);
+    const eventIds = eng?.teamEventIds?.get(teamName)?.slice(-4) || [];
+    if (!meta?.espn || eventIds.length === 0) return null;
+
+    const playerAgg = new Map();
+    let team3Sum = 0;
+    let teamGames = 0;
+
+    await Promise.all(
+      eventIds.map(async (evId) => {
+        try {
+          const url = `https://site.api.espn.com/apis/site/v2/sports/basketball/${meta.espn}/summary?event=${evId}`;
+          const res = await fetch(url, { headers: FETCH_HEADERS, signal: AbortSignal.timeout(6000) });
+          if (!res.ok) return;
+          const json = await res.json();
+          const boxTeam = (json.boxscore?.players || []).find(
+            (b) => (b.team?.displayName || '').toLowerCase() === teamName.toLowerCase()
+          );
+          const statBlock = boxTeam?.statistics?.[0];
+          if (!statBlock?.names || !statBlock?.athletes) return;
+
+          const ptsIdx = statBlock.names.indexOf('PTS');
+          const threeIdx = statBlock.names.indexOf('3PT');
+          if (ptsIdx === -1) return;
+
+          let game3PM = 0;
+          teamGames += 1;
+
+          for (const ath of statBlock.athletes) {
+            if (ath.didNotPlay || !ath.stats?.length) continue;
+            const pName = ath.athlete?.displayName || ath.athlete?.shortName;
+            const pts = Number(ath.stats[ptsIdx]);
+            if (!pName || !Number.isFinite(pts)) continue;
+
+            let made3 = 0;
+            if (threeIdx !== -1 && ath.stats[threeIdx]) {
+              made3 = Number(String(ath.stats[threeIdx]).split('-')[0]) || 0;
+            }
+            game3PM += made3;
+
+            const cur = playerAgg.get(pName) || { name: pName, games: 0, pts: 0, threes: 0 };
+            cur.games += 1;
+            cur.pts += pts;
+            cur.threes += made3;
+            playerAgg.set(pName, cur);
+          }
+          team3Sum += game3PM;
+        } catch {
+          // Skip failed boxscore
+        }
+      })
+    );
+
+    if (teamGames === 0) return null;
+
+    const players = [...playerAgg.values()]
+      .map((p) => ({
+        name: p.name,
+        games: p.games,
+        avgPts: p.pts / p.games,
+        avg3PM: p.threes / p.games,
+      }))
+      .sort((a, b) => b.avgPts - a.avgPts);
+
+    const data = {
+      teamAvg3PM: team3Sum / teamGames,
+      players,
+    };
+    boxscoreCache.set(cacheKey, { ts: Date.now(), data });
+    return data;
+  }
+
   return {
     getEngines: () => engines,
     getLastLoadedAt: () => lastLoadedAt,
@@ -353,6 +447,7 @@ export function createDataManager(rootDir) {
     ensureDatasets,
     refreshRemoteDatasets,
     fetchLiveFixtures,
+    fetchTeamRecentBoxscoreStats,
     readUserState,
     writeUserState,
   };
