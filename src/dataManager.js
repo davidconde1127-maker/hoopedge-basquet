@@ -12,15 +12,21 @@ export const LEAGUES = [
   { code: 'NBA', name: 'NBA (Estados Unidos)', source: 'espn', espn: 'nba', defaultHomePts: 114, defaultAwayPts: 111 },
   { code: 'EUR', name: 'Euroliga (Europa)', source: 'euroleague', comp: 'E', tsdbId: '4546', defaultHomePts: 83, defaultAwayPts: 79 },
   { code: 'EUC', name: 'EuroCup (Europa)', source: 'euroleague', comp: 'U', defaultHomePts: 83, defaultAwayPts: 79 },
-  { code: 'ACB', name: 'Liga ACB (España)', source: 'tsdb', tsdbId: '4333', defaultHomePts: 84, defaultAwayPts: 80 },
-  { code: 'ITA', name: 'Lega Basket Serie A (Italia)', source: 'tsdb', tsdbId: '4433', defaultHomePts: 83, defaultAwayPts: 79 },
-  { code: 'FRA', name: 'LNB Pro A (Francia)', source: 'tsdb', tsdbId: '4423', defaultHomePts: 83, defaultAwayPts: 80 },
-  { code: 'GER', name: 'BBL (Alemania)', source: 'tsdb', tsdbId: '4441', defaultHomePts: 84, defaultAwayPts: 81 },
-  { code: 'TUR', name: 'BSL (Turquía)', source: 'tsdb', tsdbId: '4475', defaultHomePts: 84, defaultAwayPts: 80 },
-  { code: 'AUS', name: 'NBL (Australia)', source: 'tsdb', tsdbId: '4434', defaultHomePts: 92, defaultAwayPts: 88 },
-  { code: 'GRE', name: 'Basket League (Grecia)', source: 'tsdb', tsdbId: '4435', defaultHomePts: 81, defaultAwayPts: 76 },
-  { code: 'BRA', name: 'NBB (Brasil)', source: 'tsdb', tsdbId: '4549', defaultHomePts: 82, defaultAwayPts: 78 },
-  { code: 'ARG', name: 'Liga Nacional (Argentina)', source: 'tsdb', tsdbId: '4820', defaultHomePts: 81, defaultAwayPts: 77 },
+  { code: 'ACB', name: 'Liga ACB (España)', source: 'apibask', apiId: 117, defaultHomePts: 84, defaultAwayPts: 80 },
+  { code: 'ITA', name: 'Lega Basket Serie A (Italia)', source: 'apibask', apiId: 52, defaultHomePts: 83, defaultAwayPts: 79 },
+  { code: 'FRA', name: 'LNB Pro A (Francia)', source: 'apibask', apiId: 2, defaultHomePts: 83, defaultAwayPts: 80 },
+  { code: 'GER', name: 'BBL (Alemania)', source: 'apibask', apiId: 40, defaultHomePts: 84, defaultAwayPts: 81 },
+  { code: 'TUR', name: 'BSL (Turquía)', source: 'apibask', apiId: 104, defaultHomePts: 84, defaultAwayPts: 80 },
+  { code: 'AUS', name: 'NBL (Australia)', source: 'apibask', apiId: 1, defaultHomePts: 92, defaultAwayPts: 88 },
+  { code: 'GRE', name: 'Basket League (Grecia)', source: 'apibask', apiId: 45, defaultHomePts: 81, defaultAwayPts: 76 },
+  { code: 'BRA', name: 'NBB (Brasil)', source: 'apibask', apiId: 26, defaultHomePts: 82, defaultAwayPts: 78 },
+  { code: 'ARG', name: 'Liga Nacional (Argentina)', source: 'apibask', apiId: 14, defaultHomePts: 81, defaultAwayPts: 77 },
+  { code: 'CHN', name: 'CBA (China)', source: 'apibask', apiId: 30, defaultHomePts: 102, defaultAwayPts: 98 },
+  { code: 'JPN', name: 'B.League (Japón)', source: 'apibask', apiId: 57, defaultHomePts: 82, defaultAwayPts: 79 },
+  { code: 'KOR', name: 'KBL (Corea del Sur)', source: 'apibask', apiId: 61, defaultHomePts: 82, defaultAwayPts: 79 },
+  { code: 'MEX', name: 'LNBP (México)', source: 'apibask', apiId: 71, defaultHomePts: 88, defaultAwayPts: 84 },
+  { code: 'ABA', name: 'ABA League (Adriática)', source: 'apibask', apiId: 198, defaultHomePts: 84, defaultAwayPts: 79 },
+  { code: 'BCL', name: 'Basketball Champions League (FIBA)', source: 'apibask', apiId: 202, defaultHomePts: 82, defaultAwayPts: 78 },
   { code: 'WNBA', name: 'WNBA (Estados Unidos)', source: 'espn', espn: 'wnba', defaultHomePts: 83, defaultAwayPts: 80 },
   { code: 'NCAA', name: 'NCAA Division I (EE.UU.)', source: 'espn', espn: 'mens-college-basketball', defaultHomePts: 76, defaultAwayPts: 71 },
   { code: 'NCAAW', name: 'NCAA Femenina (EE.UU.)', source: 'espn', espn: 'womens-college-basketball', defaultHomePts: 70, defaultAwayPts: 64 },
@@ -227,11 +233,81 @@ export function createDataManager(rootDir) {
     return meta.tsdbId ? downloadTsdbLeague(meta) : false;
   }
 
+  let lastApiNote = null;
+
+  async function downloadApiBasketballWorldwide() {
+    const apiKey = process.env.API_BASKETBALL_KEY;
+    if (!apiKey) return 0;
+
+    const grouped = new Map(); // code -> { meta, matches }
+    const now = Date.now();
+    let savedLeagues = 0;
+
+    // Fetch last 8 days (1 request/day = 8 requests total, stays under 10 req/min free limit!)
+    for (let d = 0; d < 8; d += 1) {
+      const dateStr = new Date(now - d * 86400000).toISOString().slice(0, 10);
+      try {
+        const url = `https://v1.basketball.api-sports.io/games?date=${dateStr}`;
+        const res = await fetch(url, {
+          headers: { 'x-apisports-key': apiKey },
+          signal: AbortSignal.timeout(9000),
+        });
+        if (!res.ok) continue;
+        const json = await res.json();
+        if (json.errors && Object.keys(json.errors).length > 0) {
+          lastApiNote = Object.values(json.errors).join(' | ');
+          break;
+        }
+        for (const g of json.response || []) {
+          if (g.status?.short !== 'FT' && g.status?.short !== 'AOT') continue;
+          const homeTeam = g.teams?.home?.name;
+          const awayTeam = g.teams?.away?.name;
+          const homePts = Number(g.scores?.home?.total);
+          const awayPts = Number(g.scores?.away?.total);
+          if (!homeTeam || !awayTeam || !Number.isFinite(homePts) || !Number.isFinite(awayPts)) continue;
+
+          const known = LEAGUES.find((l) => l.apiId === g.league?.id);
+          const code = known ? known.code : `W_${g.league?.id}`;
+          const name = known
+            ? known.name
+            : `${g.league?.name || 'Liga'} (${g.country?.name || 'Mundial'})`;
+
+          if (!grouped.has(code)) {
+            grouped.set(code, {
+              meta: known || { code, name, source: 'apibask', defaultHomePts: 82, defaultAwayPts: 78 },
+              matches: [],
+            });
+          }
+          grouped.get(code).matches.push({
+            date: (g.date || dateStr).slice(0, 10),
+            homeTeam,
+            awayTeam,
+            homePts,
+            awayPts,
+          });
+        }
+      } catch {
+        // Ignore single day timeout
+      }
+    }
+
+    for (const [code, bucket] of grouped.entries()) {
+      if (bucket.matches.length > 0) {
+        if (!LEAGUES.some((l) => l.code === code)) {
+          LEAGUES.push(bucket.meta);
+        }
+        writeGzJson(path.join(dataDir, `${code}.json.gz`), bucket.matches);
+        savedLeagues += 1;
+      }
+    }
+    return savedLeagues;
+  }
+
   async function refreshRemoteDatasets() {
     fs.mkdirSync(dataDir, { recursive: true });
     let updatedCount = 0;
 
-    // ESPN leagues first (NBA, WNBA, NCAA)
+    // ESPN leagues first (NBA, WNBA, NCAA, G League)
     for (const meta of LEAGUES.filter((l) => l.source === 'espn')) {
       if (await downloadEspnLeague(meta)) updatedCount += 1;
     }
@@ -241,14 +317,13 @@ export function createDataManager(rootDir) {
       if (await downloadEuroleagueFeed(meta)) updatedCount += 1;
     }
 
-    // TheSportsDB international leagues sequentially with small pause to avoid 429
-    for (const meta of LEAGUES.filter((l) => l.source === 'tsdb')) {
-      if (await downloadTsdbLeague(meta)) updatedCount += 1;
-      await new Promise((r) => setTimeout(r, 350));
+    // Worldwide leagues in 8 calls total via API_BASKETBALL_KEY
+    if (process.env.API_BASKETBALL_KEY) {
+      updatedCount += await downloadApiBasketballWorldwide();
     }
 
     loadAll();
-    return { updatedCount, lastLoadedAt };
+    return { updatedCount, lastLoadedAt, lastApiNote };
   }
 
   async function ensureDatasets() {
@@ -309,26 +384,34 @@ export function createDataManager(rootDir) {
       }
     }
 
-    // TheSportsDB upcoming matches for international leagues
-    for (const meta of LEAGUES.filter((l) => l.source === 'tsdb').slice(0, 6)) {
+    // Worldwide today's games in 1 single API call when API_BASKETBALL_KEY is configured
+    const apiKey = process.env.API_BASKETBALL_KEY;
+    if (apiKey) {
       try {
+        const todayStr = new Date().toISOString().slice(0, 10);
         const res = await fetch(
-          `https://www.thesportsdb.com/api/v1/json/3/eventsnextleague.php?id=${meta.tsdbId}`,
-          { signal: AbortSignal.timeout(5000) }
+          `https://v1.basketball.api-sports.io/games?date=${todayStr}`,
+          { headers: { 'x-apisports-key': apiKey }, signal: AbortSignal.timeout(8000) }
         );
-        if (!res.ok) continue;
-        const json = await res.json();
-        for (const ev of (json.events || []).slice(0, 8)) {
-          out.push({
-            leagueCode: meta.code,
-            leagueName: meta.name,
-            date: ev.dateEvent,
-            status: ev.strTime || 'Próximo',
-            rawHome: ev.strHomeTeam,
-            rawAway: ev.strAwayTeam,
-            matchedHome: findTeam(meta.code, ev.strHomeTeam),
-            matchedAway: findTeam(meta.code, ev.strAwayTeam),
-          });
+        if (res.ok) {
+          const json = await res.json();
+          for (const g of (json.response || []).slice(0, 60)) {
+            const rawHome = g.teams?.home?.name;
+            const rawAway = g.teams?.away?.name;
+            if (!rawHome || !rawAway) continue;
+            const leagueObj = LEAGUES.find((l) => l.apiId === g.league?.id);
+            const lCode = leagueObj?.code || 'NBA';
+            out.push({
+              leagueCode: lCode,
+              leagueName: leagueObj?.name || `${g.league?.name || 'Mundial'} (${g.country?.name || ''})`,
+              date: g.date,
+              status: g.status?.short || 'Programado',
+              rawHome,
+              rawAway,
+              matchedHome: findTeam(lCode, rawHome),
+              matchedAway: findTeam(lCode, rawAway),
+            });
+          }
         }
       } catch {
         // Ignore timeout
